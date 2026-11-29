@@ -1486,18 +1486,22 @@ fun DashboardScreen(
                                 }
                             }
 
-                            Spacer(Modifier.height(20.dp))
+                            Spacer(Modifier.height(16.dp))
+                            // Fica aberto mostrando o andamento; o instalador do Android abre sozinho ao terminar
+                            ProgressoAtualizacao(colorAccent, colorTextSecondary)
+                            val baixandoUpdate = EstadoAtualizacao.baixando
+                            Spacer(Modifier.height(12.dp))
                             Button(
-                                onClick = { baixarEInstalarApk(context, updateUrl, vServidorState); mostrarUpdateDialog = false },
+                                onClick = { baixarEInstalarApk(context, updateUrl, vServidorState) },
                                 modifier = Modifier.fillMaxWidth().height(52.dp), shape = RoundedCornerShape(16.dp),
                                 colors = ButtonDefaults.buttonColors(containerColor = colorAccent)
                             ) {
-                                Icon(Icons.Default.Download, null, modifier = Modifier.size(20.dp))
+                                Icon(if (baixandoUpdate) Icons.Default.Refresh else Icons.Default.Download, null, modifier = Modifier.size(20.dp))
                                 Spacer(Modifier.width(8.dp))
-                                Text("Atualizar agora", fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                                Text(if (baixandoUpdate) "Recomeçar download" else if (EstadoAtualizacao.erro != null) "Tentar de novo" else "Atualizar agora", fontWeight = FontWeight.Bold, fontSize = 16.sp)
                             }
                             TextButton(onClick = { mostrarUpdateDialog = false }, modifier = Modifier.fillMaxWidth().padding(top = 4.dp)) {
-                                Text("Instalar depois", color = colorTextSecondary, fontWeight = FontWeight.Medium)
+                                Text(if (baixandoUpdate) "Fechar (o download continua)" else "Instalar depois", color = colorTextSecondary, fontWeight = FontWeight.Medium)
                             }
                         }
                     }

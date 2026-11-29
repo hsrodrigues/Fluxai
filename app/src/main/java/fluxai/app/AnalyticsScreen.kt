@@ -301,15 +301,16 @@ fun AnalyticsScreen(
                                     }
                                     Spacer(Modifier.width(16.dp))
                                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                        bi.porCategoria.take(4).forEach { (cat, valor) ->
+                                        // Legenda com todas as categorias do gráfico (nada de "+N outras")
+                                        bi.porCategoria.forEach { (cat, valor) ->
                                             Row(verticalAlignment = Alignment.CenterVertically) {
                                                 Box(Modifier.size(8.dp).background(corCategoria(cat), CircleShape))
                                                 Spacer(Modifier.width(6.dp))
                                                 Text(cat, fontSize = 12.sp, color = colorTextPrimary, maxLines = 1, modifier = Modifier.weight(1f))
-                                                Text("${(valor / bi.totalGeral * 100).toInt()}%", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = colorTextPrimary)
+                                                val pct = valor / bi.totalGeral * 100
+                                                Text(if (pct > 0 && pct < 1) "<1%" else "${pct.toInt()}%", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = colorTextPrimary)
                                             }
                                         }
-                                        if (bi.porCategoria.size > 4) Text("+${bi.porCategoria.size - 4} outras", fontSize = 11.sp, color = colorTextSecondary)
                                     }
                                 }
                                 Spacer(Modifier.height(16.dp))

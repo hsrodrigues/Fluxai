@@ -140,7 +140,7 @@ fun SobreScreen(
                 // Créditos
                 Spacer(Modifier.height(24.dp))
                 Text("Desenvolvido por", fontSize = 12.sp, color = colorTextSecondary)
-                Text("Rodritech", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = colorTextPrimary)
+                Text("Htech", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = colorTextPrimary)
                 Text("Desenvolvimento de Soluções em Informática", fontSize = 12.sp, color = colorTextSecondary, textAlign = TextAlign.Center)
                 Text("Hudson Rodrigues", fontSize = 12.sp, color = colorTextSecondary, modifier = Modifier.padding(top = 2.dp))
                 Spacer(Modifier.height(8.dp))

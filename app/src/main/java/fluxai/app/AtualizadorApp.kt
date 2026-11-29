@@ -23,7 +23,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -34,7 +36,14 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -44,7 +53,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Download
-import androidx.compose.material.icons.filled.SystemUpdate
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
@@ -77,92 +86,113 @@ fun buscarUltimaVersao(): VersaoRemota? = if (!BuildConfig.AUTO_ATUALIZACAO) nul
     null
 }
 
-fun baixarEInstalarApk(context: Context, urlUrl: String, versaoNova: Long) {
+// Andamento do download da atualização, compartilhado pelo aviso de nova versão e pela tela obrigatória
+object EstadoAtualizacao {
+    var downloadId by mutableLongStateOf(-1L)
+    var baixando by mutableStateOf(false)
+    var progresso by mutableFloatStateOf(0f) // 0..1; fica 0 enquanto o servidor não informa o tamanho
+    var erro by mutableStateOf<String?>(null)
+}
+
+private const val TIPO_APK = "application/vnd.android.package-archive"
+
+// Baixa o APK pelo DownloadManager e, ao terminar com sucesso, abre o instalador do Android
+fun baixarEInstalarApk(context: Context, urlApk: String, versaoNova: Long) {
+    val app = context.applicationContext
+    val dm = app.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
     try {
-        val fileName = "Fluxai_Update.apk"
-        val destinationFile = File(
-            context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS),
-            fileName
-        )
+        // Novo toque com um download em andamento: cancela o anterior e recomeça
+        if (EstadoAtualizacao.downloadId != -1L) dm.remove(EstadoAtualizacao.downloadId)
 
-        // Limpa o arquivo anterior se existir para não corromper
-        if (destinationFile.exists()) { destinationFile.delete() }
+        val destino = File(app.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), "Fluxai_Update.apk")
+        if (destino.exists()) destino.delete() // um APK antigo pela metade corromperia a instalação
 
-        val request = DownloadManager.Request(urlUrl.toUri())
-            .setTitle("FluxAí v$versaoNova")
-            .setMimeType("application/vnd.android.package-archive")
-            .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
-            .setDestinationUri(Uri.fromFile(destinationFile))
+        val request = DownloadManager.Request(urlApk.toUri())
+            .setTitle("FluxAí v1.0.$versaoNova")
+            .setDescription("Baixando a atualização do FluxAí")
+            .setMimeType(TIPO_APK)
+            .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE)
+            .setDestinationUri(Uri.fromFile(destino))
+        val id = dm.enqueue(request)
+        EstadoAtualizacao.downloadId = id
+        EstadoAtualizacao.progresso = 0f
+        EstadoAtualizacao.erro = null
+        EstadoAtualizacao.baixando = true
 
-        val dm = context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
-        val downloadId = dm.enqueue(request)
-
-        val onComplete = object : BroadcastReceiver() {
+        val aoTerminar = object : BroadcastReceiver() {
             override fun onReceive(ctxt: Context, intent: Intent?) {
-                if (intent?.getLongExtra(DownloadManager.EXTRA_DOWNLOAD_ID, -1) == downloadId) {
-
-                    // --- O PONTO CRÍTICO ---
-                    // Deve ser EXATAMENTE ".fileprovider" para bater com seu Manifest
-                    val contentUri = FileProvider.getUriForFile(
-                        ctxt,
-                        "${ctxt.packageName}.fileprovider",
-                        destinationFile
-                    )
-
-                    val install = Intent(Intent.ACTION_VIEW).apply {
-                        setDataAndType(contentUri, "application/vnd.android.package-archive")
-                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    }
-                    ctxt.startActivity(install)
-
-                    try { ctxt.unregisterReceiver(this) } catch (e: Exception) {}
+                if (intent?.getLongExtra(DownloadManager.EXTRA_DOWNLOAD_ID, -1) != id) return
+                try { ctxt.unregisterReceiver(this) } catch (_: Exception) {}
+                EstadoAtualizacao.baixando = false
+                EstadoAtualizacao.downloadId = -1L
+                val sucesso = dm.query(DownloadManager.Query().setFilterById(id))?.use { c ->
+                    c.moveToFirst() && c.getInt(c.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS)) == DownloadManager.STATUS_SUCCESSFUL
+                } ?: false
+                if (!sucesso || !destino.exists()) {
+                    // Cancelado pelo usuário na notificação também cai aqui
+                    EstadoAtualizacao.erro = "Não foi possível baixar a atualização. Confira a internet e tente de novo."
+                    return
+                }
+                EstadoAtualizacao.progresso = 1f
+                try {
+                    val uri = FileProvider.getUriForFile(ctxt, "${ctxt.packageName}.fileprovider", destino)
+                    ctxt.startActivity(Intent(Intent.ACTION_VIEW).apply {
+                        setDataAndType(uri, TIPO_APK)
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+                    })
+                } catch (e: Exception) {
+                    android.util.Log.e("FLUXAI_UPDATE", "Erro ao abrir o instalador: ${e.message}")
+                    EstadoAtualizacao.erro = "Download concluído, mas o instalador não abriu. Abra o arquivo pela notificação."
                 }
             }
         }
-
-        ContextCompat.registerReceiver(
-            context,
-            onComplete,
-            IntentFilter(DownloadManager.ACTION_DOWNLOAD_COMPLETE),
-            ContextCompat.RECEIVER_EXPORTED
-        )
-
+        // A notificação de fim de download vem do processo do DownloadManager, por isso EXPORTED
+        ContextCompat.registerReceiver(app, aoTerminar, IntentFilter(DownloadManager.ACTION_DOWNLOAD_COMPLETE), ContextCompat.RECEIVER_EXPORTED)
     } catch (e: Exception) {
-        Toast.makeText(context, "Erro: ${e.message}", Toast.LENGTH_LONG).show()
+        android.util.Log.e("FLUXAI_UPDATE", "Erro ao iniciar o download: ${e.message}")
+        EstadoAtualizacao.baixando = false
+        EstadoAtualizacao.erro = "Não foi possível iniciar o download da atualização."
+        Toast.makeText(context, "Não foi possível iniciar o download da atualização.", Toast.LENGTH_LONG).show()
     }
 }
 
-private fun instalarApk(context: Context, apkFile: File) {
-    if (!apkFile.exists()) {
-        Toast.makeText(context, "Arquivo não encontrado!", Toast.LENGTH_SHORT).show()
-        return
-    }
-
-    // 1. Declaramos a URI aqui fora para que tanto o try quanto o catch possam usar
-    val contentUri: Uri
-
-    try {
-        // 2. Geramos a URI (Certifique-se de que termina em .provider como no seu Manifest)
-        // AGORA VAI BATER: .fileprovider com .fileprovider
-        val contentUri = FileProvider.getUriForFile(
-            context,
-            "${context.packageName}.fileprovider",
-            apkFile
-        )
-
-        val intent = Intent(Intent.ACTION_VIEW).apply {
-            setDataAndType(contentUri, "application/vnd.android.package-archive")
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+// Barra de progresso do download (consulta o DownloadManager enquanto baixa)
+@Composable
+fun ProgressoAtualizacao(corDestaque: Color, corTexto: Color, modifier: Modifier = Modifier) {
+    val context = LocalContext.current
+    val id = EstadoAtualizacao.downloadId
+    LaunchedEffect(id) {
+        if (id == -1L) return@LaunchedEffect
+        val dm = context.applicationContext.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
+        while (EstadoAtualizacao.baixando && EstadoAtualizacao.downloadId == id) {
+            withContext(Dispatchers.IO) {
+                dm.query(DownloadManager.Query().setFilterById(id))?.use { c ->
+                    if (c.moveToFirst()) {
+                        val baixado = c.getLong(c.getColumnIndexOrThrow(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR))
+                        val total = c.getLong(c.getColumnIndexOrThrow(DownloadManager.COLUMN_TOTAL_SIZE_BYTES))
+                        if (total > 0) EstadoAtualizacao.progresso = (baixado.toFloat() / total).coerceIn(0f, 1f)
+                    }
+                }
+            }
+            delay(400)
         }
-        context.startActivity(intent)
-
-    } catch (e: Exception) {
-        android.util.Log.e("FLUXAI_INSTALL", "Erro ao abrir instalador: ${e.message}")
-        Toast.makeText(context, "Falha ao abrir o instalador automático.", Toast.LENGTH_LONG).show()
+    }
+    val erro = EstadoAtualizacao.erro
+    Column(modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+        when {
+            erro != null -> Text(erro, color = Color(0xFFEF5350), fontSize = 13.sp, textAlign = TextAlign.Center, lineHeight = 18.sp)
+            EstadoAtualizacao.baixando -> {
+                val p = EstadoAtualizacao.progresso
+                if (p > 0f) LinearProgressIndicator(progress = { p }, color = corDestaque, trackColor = corDestaque.copy(alpha = 0.18f), modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)))
+                else LinearProgressIndicator(color = corDestaque, trackColor = corDestaque.copy(alpha = 0.18f), modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)))
+                Spacer(Modifier.height(8.dp))
+                Text(if (p > 0f) "Baixando... ${(p * 100).toInt()}%" else "Baixando...", color = corTexto, fontSize = 13.sp)
+            }
+            EstadoAtualizacao.progresso >= 1f -> Text("Download concluído. Confirme a instalação na tela do Android.", color = corTexto, fontSize = 13.sp, textAlign = TextAlign.Center)
+        }
     }
 }
+
 // =========================================================================
 // ATUALIZAÇÃO OBRIGATÓRIA: versão abaixo da mínima publicada no site não abre o app.
 // Confere ao abrir e sempre que o app volta para a tela; sem internet, deixa usar.
@@ -186,42 +216,43 @@ fun rememberAtualizacaoObrigatoria(): State<VersaoRemota?> {
     return bloqueio
 }
 
+// Mesma identidade da splash e do aviso de nova versão: fundo da marca, logo e destaque roxo
 @Composable
 fun TelaAtualizacaoObrigatoria(remota: VersaoRemota) {
     val context = LocalContext.current
-    var baixando by remember { mutableStateOf(false) }
+    val baixando = EstadoAtualizacao.baixando
     Box(
-        Modifier.fillMaxSize().background(
-            Brush.verticalGradient(listOf(Color(0xFF2A1558), Color(0xFF1C1236), Color(0xFF0E0A1A)))
-        ),
+        Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(FundoMarca, FundoMarcaRoxo))),
         contentAlignment = Alignment.Center
     ) {
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            modifier = Modifier.padding(32.dp)
-        ) {
-            Icon(Icons.Default.SystemUpdate, null, tint = Color.White, modifier = Modifier.size(64.dp))
-            Spacer(Modifier.height(20.dp))
-            Text("Atualização obrigatória", color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Black)
+        Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(32.dp)) {
+            Box(contentAlignment = Alignment.Center) {
+                Box(Modifier.size(200.dp).background(Brush.radialGradient(listOf(RoxoMarca.copy(alpha = 0.35f), Color.Transparent)), CircleShape))
+                Image(painterResource(R.drawable.logo_app), "Logo FluxAí", modifier = Modifier.size(180.dp), contentScale = ContentScale.Fit)
+            }
+            Spacer(Modifier.height(8.dp))
+            Box(Modifier.background(RoxoMarca.copy(alpha = 0.18f), RoundedCornerShape(50)).padding(horizontal = 12.dp, vertical = 5.dp)) {
+                Text("ATUALIZAÇÃO OBRIGATÓRIA", color = RoxoMarca, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+            }
+            Spacer(Modifier.height(14.dp))
+            Text("Atualize para continuar", color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Black, textAlign = TextAlign.Center)
             Spacer(Modifier.height(10.dp))
             Text(
-                "Esta versão do FluxAí (v${BuildConfig.VERSION_NAME}) não é mais aceita. Atualize para a v1.0.${remota.versao} para continuar. Seus dados continuam salvos.",
+                "Esta versão do FluxAí (v${BuildConfig.VERSION_NAME}) não é mais aceita. Instale a v1.0.${remota.versao} para continuar. Seus dados continuam salvos.",
                 color = Color.White.copy(alpha = 0.75f), fontSize = 15.sp, textAlign = TextAlign.Center, lineHeight = 21.sp
             )
-            Spacer(Modifier.height(32.dp))
+            Spacer(Modifier.height(28.dp))
+            ProgressoAtualizacao(RoxoMarca, Color.White.copy(alpha = 0.7f))
+            Spacer(Modifier.height(16.dp))
             Button(
-                onClick = { baixando = true; baixarEInstalarApk(context, remota.urlApk, remota.versao) },
+                onClick = { baixarEInstalarApk(context, remota.urlApk, remota.versao) },
                 shape = RoundedCornerShape(16.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF7E57C2)),
+                colors = ButtonDefaults.buttonColors(containerColor = RoxoMarca),
                 modifier = Modifier.fillMaxWidth().height(52.dp)
             ) {
-                Icon(Icons.Default.Download, null, modifier = Modifier.size(20.dp))
+                Icon(if (baixando) Icons.Default.Refresh else Icons.Default.Download, null, modifier = Modifier.size(20.dp))
                 Spacer(Modifier.width(8.dp))
-                Text(if (baixando) "Baixando... toque para tentar de novo" else "Atualizar agora", fontWeight = FontWeight.Bold)
-            }
-            if (baixando) {
-                Spacer(Modifier.height(12.dp))
-                Text("Acompanhe o download na barra de notificações.", color = Color.White.copy(alpha = 0.5f), fontSize = 12.sp)
+                Text(if (baixando) "Recomeçar download" else if (EstadoAtualizacao.erro != null) "Tentar de novo" else "Atualizar agora", fontWeight = FontWeight.Bold)
             }
         }
     }
