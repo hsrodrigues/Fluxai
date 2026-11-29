@@ -40,6 +40,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -478,17 +479,26 @@ fun DashboardScreen(
                                     OutlinedTextField(
                                         value = adiantamentoString, onValueChange = { if (it.all { char -> char.isDigit() || char == ',' || char == '.' }) adiantamentoString = it },
                                         label = { Text("Vale / adiantamento (até dia 15)") }, prefix = { Text("R$ ") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                        modifier = Modifier.fillMaxWidth(), colors = coresCampo, shape = FormatoCampo, singleLine = true
+                                        placeholder = { Text("0,00", color = colorTextSecondary.copy(alpha = 0.5f)) },
+                                        // Valor zerado some ao tocar no campo e fica só a sombra "0,00"
+                                        modifier = Modifier.fillMaxWidth().onFocusChanged { if (it.isFocused && (adiantamentoString.paraValor() ?: 0.0) == 0.0) adiantamentoString = "" },
+                                        colors = coresCampo, shape = FormatoCampo, singleLine = true
                                     )
                                     OutlinedTextField(
                                         value = pagamentoString, onValueChange = { if (it.all { char -> char.isDigit() || char == ',' || char == '.' }) pagamentoString = it },
                                         label = { Text("Salário (a partir do dia 16)") }, prefix = { Text("R$ ") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                        modifier = Modifier.fillMaxWidth(), colors = coresCampo, shape = FormatoCampo, singleLine = true
+                                        placeholder = { Text("0,00", color = colorTextSecondary.copy(alpha = 0.5f)) },
+                                        // Valor zerado some ao tocar no campo e fica só a sombra "0,00"
+                                        modifier = Modifier.fillMaxWidth().onFocusChanged { if (it.isFocused && (pagamentoString.paraValor() ?: 0.0) == 0.0) pagamentoString = "" },
+                                        colors = coresCampo, shape = FormatoCampo, singleLine = true
                                     )
                                     OutlinedTextField(
                                         value = extraString, onValueChange = { if (it.all { char -> char.isDigit() || char == ',' || char == '.' }) extraString = it },
                                         label = { Text("Renda extra / empréstimos") }, prefix = { Text("R$ ") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                        modifier = Modifier.fillMaxWidth(), colors = coresCampo, shape = FormatoCampo, singleLine = true
+                                        placeholder = { Text("0,00", color = colorTextSecondary.copy(alpha = 0.5f)) },
+                                        // Valor zerado some ao tocar no campo e fica só a sombra "0,00"
+                                        modifier = Modifier.fillMaxWidth().onFocusChanged { if (it.isFocused && (extraString.paraValor() ?: 0.0) == 0.0) extraString = "" },
+                                        colors = coresCampo, shape = FormatoCampo, singleLine = true
                                     )
                                 }
                             }
