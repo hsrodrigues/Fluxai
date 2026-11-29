@@ -3,6 +3,7 @@ package fluxai.app
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Brush
@@ -148,6 +149,19 @@ fun MenuLateral(
                         )
                     }
                     Text(fmt.format(r.sobra), fontSize = 15.sp, fontWeight = FontWeight.Bold, color = when { r.sobra > 0 -> Color(0xFF43A047); r.sobra < 0 -> Color(0xFFE53935); else -> colorTextPrimary })
+                }
+                // Quanto da renda do mês já foi gasto
+                if (r.renda > 0) {
+                    val usoRenda = (r.despesas / r.renda).toFloat()
+                    val corUso = when { usoRenda > 1f -> Color(0xFFE53935); usoRenda > 0.8f -> Color(0xFFFB8C00); else -> Color(0xFF43A047) }
+                    Spacer(Modifier.height(6.dp))
+                    LinearProgressIndicator(
+                        progress = { usoRenda.coerceIn(0f, 1f) },
+                        modifier = Modifier.fillMaxWidth().height(4.dp).clip(CircleShape),
+                        color = corUso, trackColor = corUso.copy(alpha = 0.15f)
+                    )
+                    Spacer(Modifier.height(3.dp))
+                    Text("${(usoRenda * 100).toInt()}% da renda do mês já gasto", fontSize = 10.sp, color = colorTextSecondary)
                 }
             }
         }

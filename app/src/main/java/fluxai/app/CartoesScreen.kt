@@ -389,13 +389,13 @@ private val MascaraValidade = VisualTransformation { texto ->
 private fun FaturaCartaoSheet(cartao: Cartao, workspaceUid: String, isDark: Boolean, colorAccent: Color, onFechar: () -> Unit) {
     val moeda = remember { java.text.NumberFormat.getCurrencyInstance(Locale("pt", "BR")) }
     var lancamentos by remember { mutableStateOf<List<Despesa>?>(null) }
+    var aba by remember { mutableIntStateOf(0) } // 0 = em aberto, 1 = histórico de faturas pagas
     DisposableEffect(cartao.id, workspaceUid) {
         val ouvinte = Firebase.firestore.collection("usuarios").document(workspaceUid).collection("despesas")
             .whereEqualTo("cartaoId", cartao.id)
             .addSnapshotListener { snap, _ ->
                 if (snap == null) return@addSnapshotListener
                 lancamentos = snap.documents.mapNotNull { runCatching { lerDespesa(it) }.getOrNull() }
-                    .filter { it.status != "Pago" }
                     // Mês mais antigo primeiro (mesAno é MM/yyyy), depois o dia
                     .sortedWith(compareBy<Despesa>({ it.mesAno.takeLast(4) }, { it.mesAno.take(2) }, { it.diaVencimento }))
             }
@@ -417,25 +417,41 @@ private fun FaturaCartaoSheet(cartao: Cartao, workspaceUid: String, isDark: Bool
                 "${if (diasF == 0) "Fecha hoje" else "Fecha em $diasF ${if (diasF == 1) "dia" else "dias"}"} (dia ${cartao.diaFechamento}) · vence dia ${cartao.diaVencimento}",
                 fontSize = 12.sp, color = Color(0xFF9CA3AF)
             )
-            Spacer(Modifier.height(16.dp))
-            val lista = lancamentos
+            Spacer(Modifier.height(12.dp))
+            TabRow(selectedTabIndex = aba, containerColor = Color.Transparent, contentColor = colorAccent) {
+                Tab(selected = aba == 0, onClick = { aba = 0 }, text = { Text("Em aberto") })
+                Tab(selected = aba == 1, onClick = { aba = 1 }, text = { Text("Histórico") })
+            }
+            Spacer(Modifier.height(12.dp))
+            val todos = lancamentos
+            val lista = todos?.filter { if (aba == 0) it.status != "Pago" else it.status == "Pago" }
             when {
                 lista == null -> Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = colorAccent) }
                 lista.isEmpty() -> Column(Modifier.fillMaxWidth().padding(vertical = 24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                     Icon(Icons.Default.ReceiptLong, null, tint = colorAccent, modifier = Modifier.size(40.dp))
                     Spacer(Modifier.height(8.dp))
-                    Text("Nenhum lançamento em aberto neste cartão", color = Color(0xFF9CA3AF), fontSize = 13.sp)
+                    Text(if (aba == 0) "Nenhum lançamento em aberto neste cartão" else "Nenhuma fatura paga ainda", color = Color(0xFF9CA3AF), fontSize = 13.sp)
                 }
                 else -> LazyColumn(Modifier.heightIn(max = 460.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    items(lista, key = { it.id }) { d ->
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            IconeLancamento(d.descricao, iconeCategoria(d.categoria), corCategoria(d.categoria), tamanho = 38.dp)
-                            Spacer(Modifier.width(12.dp))
-                            Column(Modifier.weight(1f)) {
-                                Text(d.descricao.removePrefix("[Cartão] "), fontWeight = FontWeight.SemiBold, fontSize = 14.sp, color = corTexto, maxLines = 1)
-                                Text("${d.categoria} · ${d.mesAno}", fontSize = 11.sp, color = Color(0xFF9CA3AF))
+                    // Histórico: mês mais recente primeiro, com o total pago em cada mês
+                    val porMes = if (aba == 0) listOf("" to lista) else lista.groupBy { it.mesAno }.toList().reversed()
+                    porMes.forEach { (mes, itens) ->
+                        if (mes.isNotEmpty()) item(key = "mes_$mes") {
+                            Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Text("Fatura $mes", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = corTexto, modifier = Modifier.weight(1f))
+                                Text(moeda.format(itens.sumOf { it.valor }), fontWeight = FontWeight.Bold, fontSize = 13.sp, color = Color(0xFF43A047))
                             }
-                            Text(moeda.format(d.valor), fontWeight = FontWeight.Bold, fontSize = 14.sp, color = corTexto)
+                        }
+                        items(itens, key = { it.id }) { d ->
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                IconeLancamento(d.descricao, iconeCategoria(d.categoria), corCategoria(d.categoria), tamanho = 38.dp)
+                                Spacer(Modifier.width(12.dp))
+                                Column(Modifier.weight(1f)) {
+                                    Text(d.descricao.removePrefix("[Cartão] "), fontWeight = FontWeight.SemiBold, fontSize = 14.sp, color = corTexto, maxLines = 1)
+                                    Text("${d.categoria} · ${d.mesAno}", fontSize = 11.sp, color = Color(0xFF9CA3AF))
+                                }
+                                Text(moeda.format(d.valor), fontWeight = FontWeight.Bold, fontSize = 14.sp, color = corTexto)
+                            }
                         }
                     }
                 }
@@ -456,7 +472,7 @@ private fun gradienteBandeira(bandeira: String) = when (bandeira.lowercase()) {
 private fun corUsoLimite(uso: Float, normal: Color) = when { uso > 0.8f -> Color(0xFFE53935); uso > 0.5f -> Color(0xFFFB8C00); else -> normal }
 
 // Dias até a próxima vez que o mês chega no dia informado (0 = hoje); dia 31 em mês curto vira o último dia
-private fun diasAteDia(dia: Int): Int {
+fun diasAteDia(dia: Int): Int {
     val hoje = Calendar.getInstance().apply { set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0) }
     val alvo = (hoje.clone() as Calendar).apply { set(Calendar.DAY_OF_MONTH, dia.coerceIn(1, getActualMaximum(Calendar.DAY_OF_MONTH))) }
     if (alvo.before(hoje)) alvo.apply { set(Calendar.DAY_OF_MONTH, 1); add(Calendar.MONTH, 1); set(Calendar.DAY_OF_MONTH, dia.coerceIn(1, getActualMaximum(Calendar.DAY_OF_MONTH))) }

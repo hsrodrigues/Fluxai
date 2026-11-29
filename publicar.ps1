@@ -55,6 +55,12 @@ $apk = Get-Item "$pasta/FluxAi.apk"
 # Versão mínima aceita pelo app (abaixo dela, atualização obrigatória)
 $minima = $Versao - $VERSOES_TOLERADAS
 if ($Opcional -and (Test-Path "site/versao.json")) { $minima = (Get-Content "site/versao.json" -Raw | ConvertFrom-Json).minima }
+# Novidades = títulos dos commits desde a release anterior (sem os de versão e configuração da IDE)
+$anterior = git tag --list "v1.0.*" | Where-Object { $_ -ne $tag } | Sort-Object { [int]($_ -replace '^v1\.0\.', '') } | Select-Object -Last 1
+$novidades = @()
+if ($anterior) {
+    $novidades = @(git log --no-merges --format=%s "$anterior..$tag" | Where-Object { $_ -notmatch '^(Versão \d+|Update IDE|Merge)' } | Select-Object -First 8)
+}
 $info = [ordered]@{
     versao    = $Versao
     minima    = [int]$minima
@@ -62,6 +68,7 @@ $info = [ordered]@{
     apk       = "download/FluxAi.apk"
     tamanhoMb = [math]::Round($apk.Length / 1MB, 1)
     data      = (Get-Date -Format "yyyy-MM-dd")
+    novidades = $novidades
 }
 $info | ConvertTo-Json | Set-Content -Encoding utf8NoBOM "site/versao.json"
 

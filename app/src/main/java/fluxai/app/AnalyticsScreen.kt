@@ -123,6 +123,8 @@ fun AnalyticsScreen(
     var mostrarFiltros by remember { mutableStateOf(false) }
     val despesasFiltradas = remember(despesas, filtros) { despesas.filter { filtros.aceita(it) } }
     val bi = remember(despesasFiltradas, rendaTotalMes) { calcularBI(despesasFiltradas, rendaTotalMes) }
+    // Categoria tocada na lista "Para onde foi o dinheiro": abre os lançamentos dela
+    var categoriaDetalhe by remember { mutableStateOf<String?>(null) }
     val mesAnterior = historico.getOrNull(historico.size - 2)
     val variacaoDespesas = mesAnterior?.takeIf { it.despesas > 0 }?.let { (bi.totalGeral - it.despesas) / it.despesas * 100 }
     val moeda = remember { java.text.NumberFormat.getCurrencyInstance(Locale("pt", "BR")) }
@@ -318,7 +320,7 @@ fun AnalyticsScreen(
                                 Spacer(Modifier.height(8.dp))
                                 // Lista completa com ícone, valor e barra relativa
                                 bi.porCategoria.forEach { (cat, valor) ->
-                                    Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).clickable { categoriaDetalhe = cat }.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                                         Box(Modifier.size(34.dp).background(corCategoria(cat).copy(alpha = 0.14f), RoundedCornerShape(10.dp)), contentAlignment = Alignment.Center) {
                                             Icon(iconeCategoria(cat), null, tint = corCategoria(cat), modifier = Modifier.size(18.dp))
                                         }
@@ -335,6 +337,7 @@ fun AnalyticsScreen(
                                                 color = corCategoria(cat), trackColor = progressTrackBg, strokeCap = StrokeCap.Round
                                             )
                                         }
+                                        Icon(Icons.Default.ChevronRight, "Ver lançamentos de $cat", tint = colorTextSecondary, modifier = Modifier.size(20.dp))
                                     }
                                 }
                             }
@@ -517,6 +520,40 @@ fun AnalyticsScreen(
                 }
                 Button(onClick = { mostrarFiltros = false }, modifier = Modifier.fillMaxWidth().height(48.dp), shape = RoundedCornerShape(12.dp), colors = ButtonDefaults.buttonColors(containerColor = colorAccent)) {
                     Text("Ver ${despesasFiltradas.size} lançamento${if (despesasFiltradas.size == 1) "" else "s"}", fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+    }
+
+    // LANÇAMENTOS DE UMA CATEGORIA (respeita os filtros aplicados)
+    categoriaDetalhe?.let { cat ->
+        val lista = remember(despesasFiltradas, cat) { despesasFiltradas.filter { it.projetoId == null && it.categoria == cat }.sortedByDescending { it.valor } }
+        ModalBottomSheet(onDismissRequest = { categoriaDetalhe = null }, containerColor = colorSurface) {
+            Column(Modifier.padding(horizontal = 20.dp).padding(bottom = 28.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.size(38.dp).background(corCategoria(cat).copy(alpha = 0.14f), RoundedCornerShape(10.dp)), contentAlignment = Alignment.Center) {
+                        Icon(iconeCategoria(cat), null, tint = corCategoria(cat), modifier = Modifier.size(20.dp))
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(cat, fontSize = 18.sp, fontWeight = FontWeight.Bold, color = colorTextPrimary)
+                        Text("${lista.size} lançamento${if (lista.size == 1) "" else "s"} em ${mesNome.lowercase()}", fontSize = 12.sp, color = colorTextSecondary)
+                    }
+                    Text(brl(lista.sumOf { it.valor }), fontSize = 17.sp, fontWeight = FontWeight.Black, color = colorTextPrimary)
+                }
+                Spacer(Modifier.height(14.dp))
+                LazyColumn(Modifier.heightIn(max = 480.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    items(lista, key = { it.id }) { d ->
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            IconeLancamento(d.descricao, iconeCategoria(d.categoria), corCategoria(d.categoria), tamanho = 36.dp)
+                            Spacer(Modifier.width(12.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(d.descricao.removePrefix("[Cartão] "), fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = colorTextPrimary, maxLines = 1)
+                                Text("${d.status} · dia ${d.diaVencimento}${if (d.cartaoId != null) " · cartão" else ""}", fontSize = 11.sp, color = colorTextSecondary)
+                            }
+                            Text(brl(d.valor), fontSize = 14.sp, fontWeight = FontWeight.Bold, color = colorTextPrimary)
+                        }
+                    }
                 }
             }
         }

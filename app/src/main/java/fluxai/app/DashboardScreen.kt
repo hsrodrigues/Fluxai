@@ -120,6 +120,8 @@ fun DashboardScreen(
     var textoPesquisa by remember { mutableStateOf("") }
     // Agrupar lançamentos em Quinzenais / Mensais; fica salvo para as próximas aberturas
     var agruparFrequencia by remember { mutableStateOf(sharedPref.getBoolean("dash_agrupar_frequencia", false)) }
+    // Grupos recolhidos (0 = quinzenais, 1 = mensais), também salvos
+    var gruposRecolhidos by remember { mutableStateOf(sharedPref.getStringSet("dash_grupos_recolhidos", emptySet())!!.mapNotNull { it.toIntOrNull() }.toSet()) }
 
     var adiantamentoString by remember { mutableStateOf("") }
     var pagamentoString by remember { mutableStateOf("") }
@@ -130,6 +132,7 @@ fun DashboardScreen(
 
     var vServidorState by remember { mutableLongStateOf(0L) }
     var updateUrl by remember { mutableStateOf("") }
+    var novidadesUpdate by remember { mutableStateOf<List<String>>(emptyList()) }
     var mostrarUpdateDialog by remember { mutableStateOf(false) }
     var mostrarDialogCalendario by remember { mutableStateOf(false) }
     var mostrarDialogEmprestimo by remember { mutableStateOf(false) }
@@ -232,6 +235,7 @@ fun DashboardScreen(
         if (remota.versao > BuildConfig.VERSION_CODE) {
             vServidorState = remota.versao
             updateUrl = remota.urlApk
+            novidadesUpdate = remota.novidades
             mostrarUpdateDialog = true
         }
     }
@@ -800,8 +804,15 @@ fun DashboardScreen(
                 gruposLista.forEach { (grupo, listaGrupo) ->
                 if (grupo >= 0) {
                     item(key = "grupo_$grupo") {
-                        val corGrupo = if (grupo == 0) Color(0xFF8E24AA) else if (grupo == 1) Color(0xFF1E88E5) else colorTextSecondary
-                        Row(Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        val corGrupo = if (grupo == 0) Color(0xFF8E24AA) else Color(0xFF1E88E5)
+                        val recolhido = grupo in gruposRecolhidos
+                        Row(
+                            Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).clickable {
+                                gruposRecolhidos = if (recolhido) gruposRecolhidos - grupo else gruposRecolhidos + grupo
+                                sharedPref.edit().putStringSet("dash_grupos_recolhidos", gruposRecolhidos.map { it.toString() }.toSet()).apply()
+                            }.padding(top = 4.dp, bottom = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
                             Box(Modifier.size(8.dp).background(corGrupo, CircleShape))
                             Spacer(Modifier.width(8.dp))
                             Text(nomeGrupoFrequencia(grupo), fontWeight = FontWeight.Bold, fontSize = 15.sp, color = colorTextPrimary, modifier = Modifier.weight(1f))
@@ -809,10 +820,15 @@ fun DashboardScreen(
                                 "${listaGrupo.size} · R$ ${formatador.format(listaGrupo.sumOf { it.valor })}",
                                 fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = colorTextSecondary
                             )
+                            Icon(
+                                if (recolhido) Icons.Default.ExpandMore else Icons.Default.ExpandLess,
+                                if (recolhido) "Mostrar ${nomeGrupoFrequencia(grupo)}" else "Recolher ${nomeGrupoFrequencia(grupo)}",
+                                tint = colorTextSecondary, modifier = Modifier.padding(start = 4.dp).size(20.dp)
+                            )
                         }
                     }
                 }
-                items(listaGrupo, key = { d -> d.id }) { despesa ->
+                items(if (grupo in gruposRecolhidos) emptyList() else listaGrupo, key = { d -> d.id }) { despesa ->
                     val isDragging = despesa.id == draggedId
                     val offsetY by animateFloatAsState(targetValue = if (isDragging) dragOffset else 0f, label = "")
                     var itemHeightPx by remember { mutableStateOf(1f) }
@@ -897,134 +913,9 @@ fun DashboardScreen(
             }
         }
 
-        if (despesaParaEditar != null) {
-            var eDesc by remember { mutableStateOf(despesaParaEditar!!.descricao) }
-            var eVal by remember { mutableStateOf("%.2f".format(despesaParaEditar!!.valor).replace(".", ",")) }
-            var eDia by remember { mutableStateOf(despesaParaEditar!!.diaVencimento.toString()) }
-            var eMesAno by remember { mutableStateOf(despesaParaEditar!!.mesAno) }
-            var eTipo by remember { mutableStateOf(despesaParaEditar!!.tipo) }
-            var eFreq by remember { mutableStateOf(despesaParaEditar!!.frequencia) }
-            var eCat by remember { mutableStateOf(despesaParaEditar!!.categoria) }
-            var expandidoEditCategoria by remember { mutableStateOf(false) }
-            val cats = (listOf("Moradia", "Alimentação", "Transporte", "Saúde", "Educação", "Lazer", "Empréstimo", "Cartão de Crédito", "Outros") + categoriasCustomList).distinct()
-            var eStatus by remember { mutableStateOf(despesaParaEditar!!.status) }
-
-            AlertDialog(
-                onDismissRequest = { despesaParaEditar = null },
-                containerColor = colorSurface,
-                shape = RoundedCornerShape(28.dp),
-                title = { Text("Editar lançamento", fontWeight = FontWeight.Bold, color = colorTextPrimary) },
-                text = {
-                    // Chips no mesmo estilo da tela de lançamento
-                    val coresChip = FilterChipDefaults.filterChipColors(selectedContainerColor = colorAccent.copy(alpha = 0.14f), selectedLabelColor = colorAccent, labelColor = colorTextPrimary)
-                    @Composable
-                    fun Chip(texto: String, selecionado: Boolean, onClick: () -> Unit) = FilterChip(
-                        selected = selecionado, onClick = onClick, label = { Text(texto) }, shape = RoundedCornerShape(12.dp), colors = coresChip,
-                        border = FilterChipDefaults.filterChipBorder(enabled = true, selected = selecionado, borderColor = colorDivider, selectedBorderColor = colorAccent)
-                    )
-                    Column(verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.verticalScroll(rememberScrollState())) {
-                        OutlinedTextField(
-                            value = eVal, onValueChange = { eVal = it }, label = { Text("Valor", color = colorTextSecondary) }, prefix = { Text("R$ ", color = colorTextPrimary) }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.fillMaxWidth(),
-                            colors = coresCampo, shape = FormatoCampo, singleLine = true
-                        )
-                        OutlinedTextField(
-                            value = eDesc, onValueChange = { eDesc = it }, label = { Text("Descrição", color = colorTextSecondary) }, modifier = Modifier.fillMaxWidth(),
-                            colors = coresCampo, shape = FormatoCampo, singleLine = true
-                        )
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedTextField(
-                                value = eDia, onValueChange = { if(it.length <= 2) eDia = it }, label = { Text("Dia", color = colorTextSecondary) }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.weight(0.8f),
-                                colors = coresCampo, shape = FormatoCampo, singleLine = true
-                            )
-                            OutlinedTextField(
-                                value = eMesAno, onValueChange = { if(it.length <= 7) eMesAno = it }, label = { Text("Mês/ano", color = colorTextSecondary) }, modifier = Modifier.weight(1.2f),
-                                colors = coresCampo, shape = FormatoCampo, singleLine = true
-                            )
-                        }
-                        Box(modifier = Modifier.fillMaxWidth()) {
-                            OutlinedTextField(
-                                value = eCat, onValueChange = { }, readOnly = true, label = { Text("Categoria", color = colorTextSecondary) }, modifier = Modifier.fillMaxWidth(),
-                                colors = coresCampo,
-                                leadingIcon = { Icon(iconeCategoria(eCat), null, tint = corCategoria(eCat)) },
-                                trailingIcon = { Icon(Icons.Default.ArrowDropDown, null, tint = colorTextSecondary) },
-                                shape = FormatoCampo
-                            )
-                            Box(modifier = Modifier.matchParentSize().clickable { expandidoEditCategoria = !expandidoEditCategoria })
-                            DropdownMenu(expanded = expandidoEditCategoria, onDismissRequest = { expandidoEditCategoria = false }, modifier = Modifier.fillMaxWidth(0.8f).background(colorSurface)) {
-                                cats.forEach { c ->
-                                    DropdownMenuItem(
-                                        text = { Text(c, color = colorTextPrimary) },
-                                        leadingIcon = { Icon(iconeCategoria(c), null, tint = corCategoria(c), modifier = Modifier.size(20.dp)) },
-                                        onClick = { eCat = c; expandidoEditCategoria = false }
-                                    )
-                                }
-                            }
-                        }
-                        TituloSecaoDashboard("Frequência", colorTextSecondary)
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Chip("Mensal", eFreq == "Mensal") { eFreq = "Mensal" }
-                            Chip("Quinzenal", eFreq == "Quinzenal") { eFreq = "Quinzenal" }
-                        }
-                        TituloSecaoDashboard("Tipo", colorTextSecondary)
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Chip("Fixa", eTipo == "Fixa") { eTipo = "Fixa" }
-                            Chip("Variável", eTipo == "Variável") { eTipo = "Variável" }
-                        }
-                        TituloSecaoDashboard("Status", colorTextSecondary)
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            items(listOf("Pago", "A pagar", "Próximo Mês", "Renegociar")) { s ->
-                                Chip(s, eStatus == s) { eStatus = s }
-                            }
-                        }
-                    }
-                },
-                confirmButton = {
-                    Button(
-                        onClick = {
-                            val v = eVal.paraValor() ?: 0.0
-                            val original = despesaParaEditar!!
-                            ajustarFatura(original, v - original.valor)
-                            // Saldo da conta bancária acompanha mudanças de valor ou de status
-                            banco.batch().also { ajustarSaldoContas(it, workspaceUid, original, original.copy(valor = v, status = eStatus)) }.commit()
-                            val quemPagou: Map<String, Any?> = when {
-                                eStatus == original.status -> emptyMap()
-                                eStatus == "Pago" -> mapOf("pagoPor" to user.uid, "pagoPorNome" to (user.displayName?.split(" ")?.firstOrNull() ?: user.email))
-                                else -> mapOf("pagoPor" to null, "pagoPorNome" to null)
-                            }
-                            val isParcelaOriginal = original.descricao.matches(Regex(".*\\(\\d+/\\d+\\)$"))
-
-                            if (isParcelaOriginal) {
-                                val baseDescOriginal = original.descricao.substringBeforeLast(" (")
-                                // Busca só as parcelas da mesma compra (prefixo da descrição), não a coleção inteira
-                                banco.collection("usuarios").document(workspaceUid).collection("despesas")
-                                    .whereGreaterThanOrEqualTo("descricao", "$baseDescOriginal (")
-                                    .whereLessThan("descricao", "$baseDescOriginal (\uf8ff")
-                                    .get().addOnSuccessListener { query ->
-                                    val batch = banco.batch()
-                                    query.documents.forEach { doc ->
-                                        val descBanco = doc.getString("descricao") ?: ""
-                                        if (descBanco.startsWith("$baseDescOriginal (") && descBanco.matches(Regex(".*\\(\\d+/\\d+\\)$"))) {
-                                            val ref = banco.collection("usuarios").document(workspaceUid).collection("despesas").document(doc.id)
-                                            if (doc.id == original.id) {
-                                                batch.update(ref, mapOf("descricao" to eDesc, "valor" to v, "diaVencimento" to (eDia.toIntOrNull() ?: 1), "mesAno" to eMesAno, "categoria" to eCat, "tipo" to eTipo, "frequencia" to eFreq, "status" to eStatus) + quemPagou)
-                                            } else {
-                                                batch.update(ref, mapOf("categoria" to eCat))
-                                            }
-                                        }
-                                    }
-                                    batch.commit().addOnSuccessListener { despesaParaEditar = null }
-                                }
-                            } else {
-                                banco.collection("usuarios").document(workspaceUid).collection("despesas").document(despesaParaEditar!!.id).update(mapOf("descricao" to eDesc, "valor" to v, "diaVencimento" to (eDia.toIntOrNull() ?: 1), "mesAno" to eMesAno, "categoria" to eCat, "tipo" to eTipo, "frequencia" to eFreq, "status" to eStatus) + quemPagou).addOnSuccessListener { despesaParaEditar = null }
-                            }
-                        },
-                        colors = ButtonDefaults.buttonColors(containerColor = colorAccent)
-                    ) { Text("Salvar", color = Color.White) }
-                },
-                dismissButton = {
-                    TextButton(onClick = { despesaParaEditar = null }) { Text("Cancelar", color = colorTextSecondary) }
-                }
-            )
+        despesaParaEditar?.let { d ->
+            DialogoEditarDespesa(d, workspaceUid, categoriasCustomList, coresCampo, colorSurface, colorAccent, colorTextPrimary, colorTextSecondary, colorDivider,
+                ajustarFatura = { desp, delta -> ajustarFatura(desp, delta) }, onFechar = { despesaParaEditar = null })
         }
 
         if (mostrarDialogCalendario) {
@@ -1442,78 +1333,15 @@ fun DashboardScreen(
         }
 
         if (mostrarUpdateDialog) {
-            // Visual da marca (mesmo da splash): faixa escura com a logo e o salto de versão em destaque
-            androidx.compose.ui.window.Dialog(onDismissRequest = { }) {
-                Surface(shape = RoundedCornerShape(28.dp), color = colorSurface, modifier = Modifier.fillMaxWidth()) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Box(
-                            Modifier.fillMaxWidth().height(150.dp).background(Brush.verticalGradient(listOf(FundoMarca, FundoMarcaRoxo))),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Box(Modifier.size(170.dp).background(Brush.radialGradient(listOf(RoxoMarca.copy(alpha = 0.35f), Color.Transparent)), CircleShape))
-                            Image(painterResource(R.drawable.logo_app), "Logo FluxAí", modifier = Modifier.size(170.dp), contentScale = ContentScale.Fit)
-                        }
-
-                        Column(Modifier.padding(horizontal = 24.dp, vertical = 20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                            Surface(shape = RoundedCornerShape(50), color = colorAccent.copy(alpha = 0.12f)) {
-                                Row(Modifier.padding(horizontal = 12.dp, vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(Icons.Default.SystemUpdate, null, tint = colorAccent, modifier = Modifier.size(14.dp))
-                                    Spacer(Modifier.width(6.dp))
-                                    Text("NOVA VERSÃO", fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp, color = colorAccent)
-                                }
-                            }
-                            Spacer(Modifier.height(12.dp))
-                            Text("Tem novidade no FluxAí", fontWeight = FontWeight.Black, fontSize = 21.sp, color = colorTextPrimary, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
-                            Spacer(Modifier.height(6.dp))
-                            Text(
-                                "Preparamos melhorias e novas funções para deixar sua gestão financeira ainda mais inteligente.",
-                                fontSize = 14.sp, color = colorTextSecondary, textAlign = androidx.compose.ui.text.style.TextAlign.Center, lineHeight = 20.sp
-                            )
-
-                            // Versão instalada -> versão nova
-                            Spacer(Modifier.height(16.dp))
-                            Surface(shape = RoundedCornerShape(14.dp), color = colorBg, modifier = Modifier.fillMaxWidth()) {
-                                Row(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
-                                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                        Text("Instalada", fontSize = 11.sp, color = colorTextSecondary)
-                                        Text("v${BuildConfig.VERSION_NAME}", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = colorTextSecondary)
-                                    }
-                                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = colorTextSecondary, modifier = Modifier.padding(horizontal = 16.dp))
-                                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                        Text("Nova", fontSize = 11.sp, color = colorAccent)
-                                        Text("v1.0.$vServidorState", fontSize = 15.sp, fontWeight = FontWeight.Black, color = colorAccent)
-                                    }
-                                }
-                            }
-
-                            Spacer(Modifier.height(16.dp))
-                            // Fica aberto mostrando o andamento; o instalador do Android abre sozinho ao terminar
-                            ProgressoAtualizacao(colorAccent, colorTextSecondary)
-                            val baixandoUpdate = EstadoAtualizacao.baixando
-                            Spacer(Modifier.height(12.dp))
-                            Button(
-                                onClick = { baixarEInstalarApk(context, updateUrl, vServidorState) },
-                                modifier = Modifier.fillMaxWidth().height(52.dp), shape = RoundedCornerShape(16.dp),
-                                colors = ButtonDefaults.buttonColors(containerColor = colorAccent)
-                            ) {
-                                Icon(if (baixandoUpdate) Icons.Default.Refresh else Icons.Default.Download, null, modifier = Modifier.size(20.dp))
-                                Spacer(Modifier.width(8.dp))
-                                Text(if (baixandoUpdate) "Recomeçar download" else if (EstadoAtualizacao.erro != null) "Tentar de novo" else "Atualizar agora", fontWeight = FontWeight.Bold, fontSize = 16.sp)
-                            }
-                            TextButton(onClick = { mostrarUpdateDialog = false }, modifier = Modifier.fillMaxWidth().padding(top = 4.dp)) {
-                                Text(if (baixandoUpdate) "Fechar (o download continua)" else "Instalar depois", color = colorTextSecondary, fontWeight = FontWeight.Medium)
-                            }
-                        }
-                    }
-                }
-            }
+            DialogoNovaVersao(vServidorState, updateUrl, novidadesUpdate, colorSurface, colorBg, colorAccent, colorTextPrimary, colorTextSecondary,
+                onFechar = { mostrarUpdateDialog = false })
         }
     }
 }
 
 // Título de seção em caixa alta, igual ao das outras telas
 @Composable
-private fun TituloSecaoDashboard(titulo: String, cor: Color) {
+fun TituloSecaoDashboard(titulo: String, cor: Color) {
     Text(titulo.uppercase(), fontSize = 12.sp, fontWeight = FontWeight.Bold, color = cor, letterSpacing = 1.sp, modifier = Modifier.padding(start = 4.dp, top = 4.dp))
 }
 
@@ -1526,14 +1354,10 @@ private fun EstatisticaResumo(valor: String, rotulo: String, cor: Color, modifie
     }
 }
 
-// Grupo do lançamento quando a lista está agrupada: 0 = quinzenais, 1 = mensais, 2 = avulsos (frequência única)
-private fun grupoFrequencia(d: Despesa): Int = when {
-    d.frequencia.equals("Quinzenal", true) -> 0
-    d.frequencia.equals("Mensal", true) -> 1
-    else -> 2
-}
+// Grupo do lançamento quando a lista está agrupada: 0 = quinzenais, 1 = mensais (igual aos totais das quinzenas)
+private fun grupoFrequencia(d: Despesa): Int = if (d.frequencia.equals("Quinzenal", true)) 0 else 1
 
-private fun nomeGrupoFrequencia(grupo: Int) = when (grupo) { 0 -> "Quinzenais"; 1 -> "Mensais"; else -> "Avulsos" }
+private fun nomeGrupoFrequencia(grupo: Int) = if (grupo == 0) "Quinzenais" else "Mensais"
 
 // Bloco de cada quinzena: entradas, gastos e sobra, com barra de quanto das entradas já foi comprometido
 @Composable

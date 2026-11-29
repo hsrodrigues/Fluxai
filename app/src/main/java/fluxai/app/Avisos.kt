@@ -126,3 +126,27 @@ suspend fun verificarOrcamentos(context: Context, workspaceUid: String) {
         )
     }
 }
+
+// Véspera do fechamento da fatura: um aviso por cartão por mês, só se a fatura tiver valor
+private const val CANAL_CARTOES = "fluxai_cartoes"
+
+suspend fun verificarFechamentoCartoes(context: Context, workspaceUid: String) {
+    val cartoes = Firebase.firestore.collection("usuarios").document(workspaceUid).collection("cartoes").get().await().documents
+    val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+    val moeda = NumberFormat.getCurrencyInstance(Locale("pt", "BR"))
+    val hoje = Calendar.getInstance()
+    val mesAno = "%02d/%04d".format(hoje.get(Calendar.MONTH) + 1, hoje.get(Calendar.YEAR))
+    cartoes.forEach { d ->
+        val nome = d.getString("nome") ?: return@forEach
+        val fatura = d.getDouble("faturaAtual") ?: 0.0
+        val fechamento = d.getLong("diaFechamento")?.toInt() ?: return@forEach
+        if (fatura <= 0 || diasAteDia(fechamento) != 1) return@forEach
+        val chave = "fechamento_avisado_${mesAno}_${d.id}"
+        if (prefs.getBoolean(chave, false)) return@forEach
+        prefs.edit { putBoolean(chave, true) }
+        notificar(
+            context, CANAL_CARTOES, "Fechamento de fatura", ("fech" + d.id).hashCode(),
+            "$nome fecha amanhã", "Fatura atual de ${moeda.format(fatura)}. Compras a partir de amanhã entram na próxima fatura.", MainActivity.ABRIR_DASHBOARD
+        )
+    }
+}

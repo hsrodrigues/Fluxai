@@ -85,6 +85,8 @@ class AlertaVencimentoWorker(context: Context, params: WorkerParameters) : Corou
             // Mesma rodada diária: avisa categorias perto ou acima do limite do mês
             runCatching { verificarOrcamentos(applicationContext, workspace) }
                 .onFailure { Log.e(TAG_DEBUG, "Falha ao verificar orçamentos: ${it.message}") }
+            runCatching { verificarFechamentoCartoes(applicationContext, workspace) }
+                .onFailure { Log.e(TAG_DEBUG, "Falha ao verificar fechamento de cartões: ${it.message}") }
             Result.success()
         } catch (e: Exception) {
             Log.e(TAG_DEBUG, "Erro no aviso de vencimentos: ${e.message}")

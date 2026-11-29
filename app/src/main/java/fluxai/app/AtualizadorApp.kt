@@ -65,7 +65,8 @@ import java.io.File
 
 // Última versão publicada no site do FluxAí (Firebase Hosting): versao.json + APK em /download
 // minima: versões abaixo dela ficam bloqueadas até atualizar
-data class VersaoRemota(val versao: Long, val urlApk: String, val minima: Long = 0L)
+// novidades: títulos das mudanças desde a versão anterior (gerados pelo publicar.ps1)
+data class VersaoRemota(val versao: Long, val urlApk: String, val minima: Long = 0L, val novidades: List<String> = emptyList())
 
 private const val URL_SITE = "https://fluxai-adbdf.web.app"
 
@@ -79,7 +80,9 @@ fun buscarUltimaVersao(): VersaoRemota? = if (!BuildConfig.AUTO_ATUALIZACAO) nul
         val json = org.json.JSONObject(conn.inputStream.bufferedReader().readText())
         val versao = json.optLong("versao", 0L)
         val caminhoApk = json.optString("apk")
-        if (versao > 0 && caminhoApk.isNotBlank()) VersaoRemota(versao, "$URL_SITE/$caminhoApk", json.optLong("minima", 0L)) else null
+        val lista = json.optJSONArray("novidades")
+        val novidades = (0 until (lista?.length() ?: 0)).mapNotNull { lista?.optString(it)?.takeIf { t -> t.isNotBlank() } }
+        if (versao > 0 && caminhoApk.isNotBlank()) VersaoRemota(versao, "$URL_SITE/$caminhoApk", json.optLong("minima", 0L), novidades) else null
     }
 } catch (e: Exception) {
     android.util.Log.e("FLUXAI_UPDATE", "Erro ao consultar atualização: ${e.message}")
