@@ -22,6 +22,11 @@ if (-not $SoSite) {
         Write-Host "Há alterações não commitadas em app/src. Faça o commit antes de publicar." -ForegroundColor Yellow
         exit 1
     }
+    # Guarda o número desta release: a compilação local passa a usá-lo (e não soma nada sozinha)
+    Set-Content -Encoding utf8NoBOM "app/version.properties" "# Versão da última release publicada (gravada pelo publicar.ps1)`nVERSION_CODE=$Versao"
+    git add app/version.properties
+    git diff --cached --quiet -- app/version.properties
+    if ($LASTEXITCODE -ne 0) { git commit -m "Versão $Versao" -- app/version.properties | Out-Null }
     git push origin HEAD
     git tag $tag
     git push origin $tag

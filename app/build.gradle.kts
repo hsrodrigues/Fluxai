@@ -10,24 +10,13 @@ plugins {
 }
 
 // LÓGICA DE VERSÃO
-// LÓGICA DE VERSÃO
+// A compilação local só lê o número da última release (gravado pelo publicar.ps1) e não soma nada:
+// assim um APK de teste nunca fica com versão maior que a do site e o aviso de atualização continua aparecendo
 val versionFile = file("version.properties")
 fun currentVersion(): Int {
     val p = Properties()
-    var current = 1
-
-    // 1. Lê a versão atual do arquivo
-    if (versionFile.exists()) {
-        versionFile.inputStream().use { p.load(it) }
-        current = p.getProperty("VERSION_CODE", "1").toInt()
-    }
-
-    // 2. A MÁGICA QUE SUMIU: Soma +1 e salva de volta no arquivo!
-    val nextVersion = current + 1
-    p.setProperty("VERSION_CODE", nextVersion.toString())
-    versionFile.outputStream().use { p.store(it, "Versão atualizada automaticamente pelo Gradle") }
-
-    return current
+    if (versionFile.exists()) versionFile.inputStream().use { p.load(it) }
+    return p.getProperty("VERSION_CODE", "1").toInt()
 }
 // No GitHub Actions a versão vem da tag (-PversionCodeCI=N) e o arquivo não é tocado
 val verCode = (findProperty("versionCodeCI") as String?)?.toInt() ?: currentVersion()
