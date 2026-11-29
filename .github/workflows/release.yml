@@ -6,6 +6,13 @@ name: Publicar APK
 on:
   push:
     tags: ["v*"]
+  # AAB da loja só quando pedido: Actions > Publicar APK > Run workflow (escolher a tag e marcar "loja")
+  workflow_dispatch:
+    inputs:
+      loja:
+        description: "Gerar também o AAB do Google Play"
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -21,7 +28,10 @@ jobs:
           distribution: temurin
           java-version: "17"
 
+      # Tags não são o branch padrão: sem isto o cache só é lido e nunca salvo, e toda release baixa tudo de novo
       - uses: gradle/actions/setup-gradle@v5
+        with:
+          cache-read-only: false
 
       # Número da versão = último trecho da tag (v1.0.403 -> 403)
       - name: Extrair versão da tag
@@ -42,11 +52,16 @@ jobs:
           echo "FLUXAI_KEYSTORE=$RUNNER_TEMP/fluxai.keystore" >> "$GITHUB_ENV"
           touch local.properties
 
-      - name: Compilar APK (site) e AAB (loja)
+      - name: Compilar APK (site)
         run: |
           chmod +x gradlew
-          ./gradlew assembleSiteRelease bundleLojaRelease -PversionCodeCI=${{ steps.versao.outputs.codigo }}
+          ./gradlew assembleSiteRelease -PversionCodeCI=${{ steps.versao.outputs.codigo }}
           cp app/build/outputs/apk/site/release/app-site-release.apk FluxAi.apk
+
+      - name: Compilar AAB (loja)
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.loja }}
+        run: |
+          ./gradlew bundleLojaRelease -PversionCodeCI=${{ steps.versao.outputs.codigo }}
           cp app/build/outputs/bundle/lojaRelease/app-loja-release.aab FluxAi.aab
 
       # Trava de segurança: só publica se o APK estiver assinado com a chave original do app
@@ -66,6 +81,7 @@ jobs:
 
       # AAB para o Google Play (teste interno): sem auto-atualização, enviado manualmente ao Play Console
       - uses: actions/upload-artifact@v5
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.loja }}
         with:
           name: FluxAi-aab
           path: FluxAi.aab
