@@ -118,6 +118,8 @@ fun DashboardScreen(
 
     // Estado da barra de pesquisa
     var textoPesquisa by remember { mutableStateOf("") }
+    // Agrupar lançamentos em Quinzenais / Mensais; fica salvo para as próximas aberturas
+    var agruparFrequencia by remember { mutableStateOf(sharedPref.getBoolean("dash_agrupar_frequencia", false)) }
 
     var adiantamentoString by remember { mutableStateOf("") }
     var pagamentoString by remember { mutableStateOf("") }
@@ -318,11 +320,13 @@ fun DashboardScreen(
 
     // Filtro Restaurado com a Busca
     // Só refiltra quando a lista, a categoria ou a busca mudam (não a cada redesenho)
-    val ordenadas = remember(despesasRaw, categoriaSelecionada, textoPesquisa) {
-        despesasRaw.filter {
+    val ordenadas = remember(despesasRaw, categoriaSelecionada, textoPesquisa, agruparFrequencia) {
+        val filtradas = despesasRaw.filter {
             (categoriaSelecionada == "Todas" || it.categoria == categoriaSelecionada) &&
                     (it.descricao.contains(textoPesquisa, ignoreCase = true))
         }
+        // sortedBy é estável: dentro de cada grupo a ordem manual é mantida
+        if (agruparFrequencia) filtradas.sortedBy { grupoFrequencia(it) } else filtradas
     }
 
     val despesasMutaveis = remember { androidx.compose.runtime.mutableStateListOf<Despesa>() }
@@ -753,6 +757,24 @@ fun DashboardScreen(
                             }
                         }
                     }
+
+                    FilterChip(
+                        selected = agruparFrequencia,
+                        onClick = {
+                            agruparFrequencia = !agruparFrequencia
+                            sharedPref.edit().putBoolean("dash_agrupar_frequencia", agruparFrequencia).apply()
+                        },
+                        label = { Text("Agrupar quinzenais e mensais") },
+                        leadingIcon = { Icon(if (agruparFrequencia) Icons.Default.Check else Icons.Default.ViewAgenda, null, modifier = Modifier.size(18.dp)) },
+                        modifier = Modifier.padding(bottom = 12.dp),
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = colorAccent.copy(alpha = 0.15f),
+                            selectedLabelColor = colorTextPrimary,
+                            selectedLeadingIconColor = colorAccent,
+                            labelColor = colorTextSecondary,
+                            iconColor = colorTextSecondary
+                        )
+                    )
                 }
 
                 if (despesasMutaveis.isEmpty()) {
@@ -773,7 +795,24 @@ fun DashboardScreen(
                     }
                 }
 
-                itemsIndexed(despesasMutaveis, key = { _, d -> d.id }) { _, despesa ->
+                val gruposLista = if (agruparFrequencia) despesasMutaveis.groupBy { grupoFrequencia(it) }.toSortedMap().entries.map { it.key to it.value }
+                                  else listOf(-1 to despesasMutaveis.toList())
+                gruposLista.forEach { (grupo, listaGrupo) ->
+                if (grupo >= 0) {
+                    item(key = "grupo_$grupo") {
+                        val corGrupo = if (grupo == 0) Color(0xFF8E24AA) else if (grupo == 1) Color(0xFF1E88E5) else colorTextSecondary
+                        Row(Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Box(Modifier.size(8.dp).background(corGrupo, CircleShape))
+                            Spacer(Modifier.width(8.dp))
+                            Text(nomeGrupoFrequencia(grupo), fontWeight = FontWeight.Bold, fontSize = 15.sp, color = colorTextPrimary, modifier = Modifier.weight(1f))
+                            Text(
+                                "${listaGrupo.size} · R$ ${formatador.format(listaGrupo.sumOf { it.valor })}",
+                                fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = colorTextSecondary
+                            )
+                        }
+                    }
+                }
+                items(listaGrupo, key = { d -> d.id }) { despesa ->
                     val isDragging = despesa.id == draggedId
                     val offsetY by animateFloatAsState(targetValue = if (isDragging) dragOffset else 0f, label = "")
                     var itemHeightPx by remember { mutableStateOf(1f) }
@@ -816,13 +855,15 @@ fun DashboardScreen(
                                         dragOffset += dragAmount.y
 
                                         val currIdx = despesasMutaveis.indexOfFirst { it.id == despesa.id }
+                                        // Agrupado: só troca de lugar com lançamentos do mesmo grupo
+                                        fun mesmoGrupo(i: Int) = !agruparFrequencia || grupoFrequencia(despesasMutaveis[i]) == grupoFrequencia(despesa)
                                         if (currIdx != -1) {
-                                            if (dragOffset > itemHeightPx && currIdx < despesasMutaveis.size - 1) {
+                                            if (dragOffset > itemHeightPx && currIdx < despesasMutaveis.size - 1 && mesmoGrupo(currIdx + 1)) {
                                                 val temp = despesasMutaveis[currIdx]
                                                 despesasMutaveis[currIdx] = despesasMutaveis[currIdx + 1]
                                                 despesasMutaveis[currIdx + 1] = temp
                                                 dragOffset -= itemHeightPx
-                                            } else if (dragOffset < -itemHeightPx && currIdx > 0) {
+                                            } else if (dragOffset < -itemHeightPx && currIdx > 0 && mesmoGrupo(currIdx - 1)) {
                                                 val temp = despesasMutaveis[currIdx]
                                                 despesasMutaveis[currIdx] = despesasMutaveis[currIdx - 1]
                                                 despesasMutaveis[currIdx - 1] = temp
@@ -849,6 +890,7 @@ fun DashboardScreen(
                             Spacer(modifier = Modifier.height(10.dp))
                         }
                     }
+                }
                 }
 
                 item { Spacer(modifier = Modifier.height(80.dp)) }
@@ -1479,6 +1521,15 @@ private fun EstatisticaResumo(valor: String, rotulo: String, cor: Color, modifie
         Text(rotulo, fontSize = 11.sp, color = Color(0xFF9CA3AF))
     }
 }
+
+// Grupo do lançamento quando a lista está agrupada: 0 = quinzenais, 1 = mensais, 2 = avulsos (frequência única)
+private fun grupoFrequencia(d: Despesa): Int = when {
+    d.frequencia.equals("Quinzenal", true) -> 0
+    d.frequencia.equals("Mensal", true) -> 1
+    else -> 2
+}
+
+private fun nomeGrupoFrequencia(grupo: Int) = when (grupo) { 0 -> "Quinzenais"; 1 -> "Mensais"; else -> "Avulsos" }
 
 // Bloco de cada quinzena: entradas, gastos e sobra, com barra de quanto das entradas já foi comprometido
 @Composable
