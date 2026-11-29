@@ -147,7 +147,7 @@ fun MenuLateral(
                             maxLines = 1, overflow = TextOverflow.Ellipsis
                         )
                     }
-                    Text(fmt.format(r.sobra), fontSize = 15.sp, fontWeight = FontWeight.Bold, color = if (r.sobra < 0) Color(0xFFE53935) else colorTextPrimary)
+                    Text(fmt.format(r.sobra), fontSize = 15.sp, fontWeight = FontWeight.Bold, color = when { r.sobra > 0 -> Color(0xFF43A047); r.sobra < 0 -> Color(0xFFE53935); else -> colorTextPrimary })
                 }
             }
         }
